@@ -27,9 +27,6 @@ public class ScopeCanvas : SKCanvasElement
 		catch (NullReferenceException) { } // Loading isn't finished yet.
 	}
 
-	const float INV_TAU = 1 / MathF.Tau;
-	const float DEG_TO_RAD = MathF.Tau / 360;
-
 	/// <summary>Web mercator</summary>
 	static SKPoint? WorldToScreen(Coordinate coord, SKRect worldArea, Size area, int zoom)
 	{
@@ -78,7 +75,7 @@ public class ScopeCanvas : SKCanvasElement
 		else if (y < 0 || y > height)
 			return null;
 
-		return new SKPoint(x, y);
+		return new(x, y);
 	}
 
 	public void CopyBounds(ScopeCanvas other) =>
@@ -88,34 +85,34 @@ public class ScopeCanvas : SKCanvasElement
 	{
 		canvas.Clear(SKColor.Empty);
 
-		SKRect worldArea = new((float)_minLongitude, (float)_maxLatitude, (float)_maxLongitude, (float)_minLatitude);
+		SKRect rawWorldArea = new((float)_minLongitude, (float)_maxLatitude, (float)_maxLongitude, (float)_minLatitude),
+			   screenArea = new(0, 0, (float)area.Width, (float)area.Height);
+
+		var tileRangeParamsNullable = Quadtree.GetTileRanges(screenArea, rawWorldArea);
+		if (tileRangeParamsNullable is null)
+			return;
+
+		var tileRangeParams = tileRangeParamsNullable.Value;
+
+		var topLeftCoords = Quadtree.GetTileCoordinates(tileRangeParams.XTiles.Min, tileRangeParams.YTiles.Min, tileRangeParams.Zoom);
+		var bottomRightCoords = Quadtree.GetTileCoordinates(tileRangeParams.XTiles.Max, tileRangeParams.YTiles.Max, tileRangeParams.Zoom);
+
+		SKRect worldArea = new(topLeftCoords.Longitude, topLeftCoords.Latitude, bottomRightCoords.Longitude, bottomRightCoords.Latitude);
 
 		if (ScopeData.Quadtree.Zoom is not -1)
-			ScopeData.Quadtree.Render(canvas,
-				new(0, 0, (float)area.Width, (float)area.Height),
-				worldArea
-			);
+			ScopeData.Quadtree.Render(canvas, screenArea, rawWorldArea);
 
 		if (ScopeData.ControlVolumes.Count is not 0)
-			RenderPolys(canvas, area, worldArea, new() {
+			RenderPolys(canvas, area, worldArea, tileRangeParams.Zoom, new() {
 				Color = new(0xFF, 0xFF, 0xFF)
 				//Color = new(0x13, 0x1C, 0X27, 0x55)
 			}, ScopeData.ControlVolumes.Values);
 	}
 
-	private static void RenderPolys(SKCanvas canvas, Size screenArea, SKRect worldArea, SKPaint paint, params IEnumerable<Coordinate[]> polys)
+	private static void RenderPolys(SKCanvas canvas, Size screenArea, SKRect worldArea, int zoom, SKPaint paint, params IEnumerable<Coordinate[]> polys)
 	{
 		decimal minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
 		double minX = screenArea.Width * 100, maxX = 0, minY = screenArea.Height * 100, maxY = 0;
-
-		// The zoom is the number of halvings of the world to get the specified size.
-		int zoom = (int)MathF.Max(
-			MathF.Log2(360f / worldArea.Width),
-			MathF.Log2(MathF.Abs((float)Quadtree.WEB_MERCATOR_MAX_LAT * 2 / worldArea.Height))
-		);
-
-		if (zoom > Quadtree.MaxZoom)
-			zoom = Quadtree.MaxZoom;
 
 		SKPath path = new();
 		foreach (var poly in polys)

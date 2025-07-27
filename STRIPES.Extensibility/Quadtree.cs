@@ -113,7 +113,7 @@ public class Quadtree
 	/// <summary>
 	/// Finds the tile coordinates of a given point at a given zoom.
 	/// </summary>
-	static (int X, int Y) GetTileIndices(float lat, float lon, int zoom)
+	public static (int X, int Y) GetTileIndices(float lat, float lon, int zoom)
 	{
 		float latRad = lat * DEG_TO_RAD;
 		int n = 1 << zoom;
@@ -125,6 +125,26 @@ public class Quadtree
 			x == n ? x - 1 : x,
 			y == n ? y - 1 : y
 		);
+	}
+
+	/// <summary>
+	/// Finds the latitude and longitude of the top-left corner of a given tile.
+	/// </summary>
+	public static (float Latitude, float Longitude) GetTileCoordinates(int tileX, int tileY, int zoom)
+	{
+		// Number of tiles per axis at this zoom level
+		float n = 1 << zoom;
+
+		float latRad = MathF.Atan(
+			MathF.Sinh(
+				MathF.PI * (1f - 2f * tileY / n)
+			)
+		);
+
+		float lon = tileX / n * 360f - 180f;
+		float lat = latRad * RAD_TO_DEG;
+
+		return (lat, lon);
 	}
 
 	/// <summary>
@@ -174,13 +194,8 @@ public class Quadtree
 		return (x, y);
 	}
 
-	private bool _renderComplete = false;
-	public void Render(SKCanvas target, SKRect screenArea, SKRect worldArea)
+	public static (int Zoom, (int Min, int Max) XTiles, (int Min, int Max) YTiles, int TileScreenSize)? GetTileRanges(SKRect screenArea, SKRect worldArea)
 	{
-		// This is the only way I've found to ensure it's initialised…
-		if (target.LocalClipBounds.Left <= -10000)
-			return;
-
 		// The zoom is the number of halvings of the world to get the specified size.
 		int zoom = (int)MathF.Max(
 			MathF.Log2(360f / worldArea.Width),
@@ -197,7 +212,7 @@ public class Quadtree
 
 		int tileSize = (int)MathF.Min(screenArea.Height, screenArea.Width) / 2;
 		if (tileSize is 0)
-			return;
+			return null;
 
 		int xTiles = (int)screenArea.Width / tileSize,
 			yTiles = (int)screenArea.Height / tileSize;
@@ -216,6 +231,19 @@ public class Quadtree
 			rightX = 1 << zoom - 1;
 		if (bottomY >= 1 << zoom)
 			bottomY = 1 << zoom - 1;
+
+		return (zoom, (leftX, rightX), (topY, bottomY), tileSize);
+	}
+
+	private bool _renderComplete = false;
+	public void Render(SKCanvas target, SKRect screenArea, SKRect worldArea)
+	{
+		// This is the only way I've found to ensure it's initialised…
+		if (target.LocalClipBounds.Left <= -10000)
+			return;
+
+		if (GetTileRanges(screenArea, worldArea) is not var (zoom, (leftX, rightX), (topY, bottomY), tileSize))
+			return;
 
 		for (int y = topY; y <= bottomY; ++y)
 			for (int x = leftX; x <= rightX; ++x)
@@ -344,6 +372,7 @@ public class Quadtree
 	public override string ToString() => $"Quadtree: ({X}, {Y}) @ Z = {Zoom}{(_renderComplete ? " (prerendered)" : "")}";
 
 	const float DEG_TO_RAD = MathF.Tau / 360;
+	const float RAD_TO_DEG = 360 / MathF.Tau;
 
 	/// <summary>Copy a <see cref="Quadtree"/> and preserve its interior tiles.</summary>
 	/// <param name="other">The <see cref="Quadtree"/> to copy.</param>
