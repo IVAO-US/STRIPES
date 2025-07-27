@@ -52,15 +52,11 @@ internal partial class OsmTileProvider
 			Color = new(0xFF, 0xFF, 0xFF),
 			IsStroke = true,
 			IsAntialias = true,
-			StrokeWidth = 2f
+			StrokeWidth = 3f
 		};
 
-		ScopeData.Quadtree = new(
-			0, 0, 0,
-			[.. await GetQuadtreeAsync(0, 0, 0)],
-			GetQuadtreeAsync
-		) {
-			DisplayFeature = f => f.Layer is "ocean",
+		Quadtree.LoadFeaturesAsync = async (zoom, x, y) => [.. await GetQuadtreeAsync(zoom, x, y)];
+		ScopeData.Quadtree = new(0, 0, 0) {
 			BackgroundColour = new(0x00, 0x00, 0x00),
 			FeaturePaint = _ => paint
 		};
@@ -89,7 +85,9 @@ internal partial class OsmTileProvider
 	public async Task<IEnumerable<OsmFeature>> GetQuadtreeAsync(int zoom, int x, int y) =>
 		(await GetTileAsync(zoom, x, y))
 			.Layers
+			.Where(static l => l.Name is "streets" or "ocean")
 			.SelectMany(layer => layer.GetFeatures(zoom, x, y));
+
 }
 
 #pragma warning disable CS8618 // Not initialised

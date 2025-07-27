@@ -28,6 +28,8 @@ internal static class ScopeData
 			if (field == value) return;
 
 			field = value;
+			value.LoadComplete += () => Invalidated?.Invoke();
+
 			if (!_updating)
 				Invalidated?.Invoke();
 		}

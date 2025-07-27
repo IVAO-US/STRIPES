@@ -31,67 +31,91 @@ public class ScopeCanvas : SKCanvasElement
 	const float DEG_TO_RAD = MathF.Tau / 360;
 
 	/// <summary>Web mercator</summary>
-	static SKPoint? WorldToScreen(Coordinate coord, Size area)
+	static SKPoint? WorldToScreen(Coordinate coord, SKRect worldArea, Size area, int zoom)
 	{
-		float screenSize = MathF.Min((float)area.Height, (float)area.Width),
-			  xOffset = ((float)area.Width - screenSize) / 2,
-			  yOffset = ((float)area.Height - screenSize) / 2;
+		const float EarthRadius = 6378137f;
+		const float OriginShift = MathF.PI * EarthRadius;
 
-		float radLat = (float)coord.Latitude * DEG_TO_RAD,
-			  radLon = (float)coord.Longitude * DEG_TO_RAD;
+		// Converts latitude/longitude to Web Mercator meters
+		static (float X, float Y) LatLonToMeters(float lat, float lon)
+		{
+			float x = lon * OriginShift / 180f;
+			float y = MathF.Log(MathF.Tan((90f + lat) * MathF.PI / 360f)) * EarthRadius;
+			return (x, y);
+		}
 
-		float x = (radLon + MathF.PI) * INV_TAU,
-			  y = (MathF.PI - MathF.Log(MathF.Tan(MathF.PI * 0.25f + radLat * 0.5f))) * INV_TAU;
+		// Convert input coordinates from decimal to float
+		float lat = (float)coord.Latitude;
+		float lon = (float)coord.Longitude;
 
-		x *= screenSize;
-		y *= screenSize;
+		// Use top-left corner of SKRect as reference
+		float originLat = worldArea.Top;
+		float originLon = worldArea.Left;
 
-		x += xOffset;
-		y += yOffset;
+		// Project both the target and origin coordinates
+		var (xMeters, yMeters) = LatLonToMeters(lat, lon);
+		var (xOriginMeters, yOriginMeters) = LatLonToMeters(originLat, originLon);
 
-		// Clamp the values.
-		if (x < 0 || x > area.Width)
+		float mapSize = 256f * MathF.Pow(2f, zoom);
+
+		// Convert projected meters to pixel space
+		float xPixels = ((xMeters + OriginShift) / (2f * OriginShift)) * mapSize;
+		float yPixels = (1f - (yMeters + OriginShift) / (2f * OriginShift)) * mapSize;
+
+		float xOriginPixels = ((xOriginMeters + OriginShift) / (2f * OriginShift)) * mapSize;
+		float yOriginPixels = (1f - (yOriginMeters + OriginShift) / (2f * OriginShift)) * mapSize;
+
+		// Compute screen-relative position
+		float x = xPixels - xOriginPixels;
+		float y = yPixels - yOriginPixels;
+
+		// SkiaSharp Size uses double internally — cast once
+		float width = (float)area.Width;
+		float height = (float)area.Height;
+
+		if (x < 0 || x > width)
 			return null;
-		else if (y < 0 || y > area.Height)
+		else if (y < 0 || y > height)
 			return null;
 
-		return new(x, y);
+		return new SKPoint(x, y);
 	}
 
 	public void CopyBounds(ScopeCanvas other) =>
 		other.SetBounds(_minLatitude, _maxLatitude, _minLongitude, _maxLongitude);
 
-	protected override async void RenderOverride(SKCanvas canvas, Size area)
+	protected override void RenderOverride(SKCanvas canvas, Size area)
 	{
 		canvas.Clear(SKColor.Empty);
 
-		if (ScopeData.ControlVolumes.Count is not 0)
-			RenderPolys(canvas, area, new() {
-				Color = new(0x13, 0x1C, 0X27, 0x55)
-			}, ScopeData.ControlVolumes.Values);
+		SKRect worldArea = new((float)_minLongitude, (float)_maxLatitude, (float)_maxLongitude, (float)_minLatitude);
 
 		if (ScopeData.Quadtree.Zoom is not -1)
-		{
-			int renderArea = Math.Min((int)area.Width, (int)area.Height);
+			ScopeData.Quadtree.Render(canvas,
+				new(0, 0, (float)area.Width, (float)area.Height),
+				worldArea
+			);
 
-			Quadtree outerTile = await ScopeData.Quadtree.GetTileAsync(Quadtree.FindTile(_minLatitude, _maxLatitude, _minLongitude, _maxLongitude));
-
-			if (outerTile.Zoom == Quadtree.MaxZoom)
-				outerTile.Render(canvas, new(0, 0, renderArea, renderArea));
-			else
-			{
-				(await outerTile.TopLeft).Render(canvas, new(0, 0, renderArea / 2, renderArea / 2));
-				(await outerTile.BottomLeft).Render(canvas, new(0, renderArea / 2, renderArea / 2, renderArea));
-				(await outerTile.TopLeft).Render(canvas, new(renderArea / 2, 0, renderArea, renderArea / 2));
-				(await outerTile.TopLeft).Render(canvas, new(renderArea / 2, renderArea / 2, renderArea, renderArea));
-			}
-		}
+		if (ScopeData.ControlVolumes.Count is not 0)
+			RenderPolys(canvas, area, worldArea, new() {
+				Color = new(0xFF, 0xFF, 0xFF)
+				//Color = new(0x13, 0x1C, 0X27, 0x55)
+			}, ScopeData.ControlVolumes.Values);
 	}
 
-	private static void RenderPolys(SKCanvas canvas, Size area, SKPaint paint, params IEnumerable<Coordinate[]> polys)
+	private static void RenderPolys(SKCanvas canvas, Size screenArea, SKRect worldArea, SKPaint paint, params IEnumerable<Coordinate[]> polys)
 	{
 		decimal minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
-		double minX = area.Width * 100, maxX = 0, minY = area.Height * 100, maxY = 0;
+		double minX = screenArea.Width * 100, maxX = 0, minY = screenArea.Height * 100, maxY = 0;
+
+		// The zoom is the number of halvings of the world to get the specified size.
+		int zoom = (int)MathF.Max(
+			MathF.Log2(360f / worldArea.Width),
+			MathF.Log2(MathF.Abs((float)Quadtree.WEB_MERCATOR_MAX_LAT * 2 / worldArea.Height))
+		);
+
+		if (zoom > Quadtree.MaxZoom)
+			zoom = Quadtree.MaxZoom;
 
 		SKPath path = new();
 		foreach (var poly in polys)
@@ -100,7 +124,7 @@ public class ScopeCanvas : SKCanvasElement
 
 			foreach (Coordinate coord in poly)
 			{
-				if (WorldToScreen(coord.Normalised(), area) is not SKPoint endpoint)
+				if (WorldToScreen(coord.Normalised(), worldArea, screenArea, zoom) is not SKPoint endpoint)
 					continue;
 
 				if (!((double.IsNormal(endpoint.X) || endpoint.X is 0) && (double.IsNormal(endpoint.Y) || endpoint.Y is 0)))

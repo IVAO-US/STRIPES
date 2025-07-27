@@ -99,29 +99,6 @@ public record struct Coordinate(decimal Latitude, decimal Longitude) : ICoordina
 		? this
 		: new(decimal.Clamp(Latitude, -90, 90), (Longitude + 540) % 360 - 180);
 
-	/// <summary>
-	/// Get the top-left coordinate from a tile's xyz.
-	/// </summary>
-	public static Coordinate TileTopLeft((int Zoom, int X, int Y) tileCoord) => TileTopLeft(tileCoord.Zoom, tileCoord.X, tileCoord.Y);
-
-	/// <summary>
-	/// Get the top-left coordinate from a tile's xyz.
-	/// </summary>
-	public static Coordinate TileTopLeft(int tileZoom, int tileX, int tileY)
-	{
-		// tileSpan is the number of tiles to make a strip across the world at the specified zoom.
-		int tileSpan = 1 << tileZoom;
-
-		// Get the %age of the way across the world for the tile's top-left.
-		decimal tileXuv = tileX / (decimal)tileSpan,
-				tileYuv = tileY / (decimal)tileSpan;
-
-		return new(
-			(1 - tileYuv * 2) * Quadtree.WEB_MERCATOR_MAX_LAT,
-			tileXuv * 360 - 180
-		);
-	}
-
 	public Coordinate(string coordData) : this(0, 0)
 	{
 		static decimal dmsToDec(string dms)
