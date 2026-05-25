@@ -9,6 +9,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<PackageVersion Include="Microsoft.Extensions.Configuration.UserSecrets" Version="9.0.6" />
-		<PackageVersion Include="AWSSDK.S3" Version="3.7.405.14" />
+		<PackageVersion Include="AWSSDK.S3" Version="4.0.23.4" />
 	</ItemGroup>
 </Project>
